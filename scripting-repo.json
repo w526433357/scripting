@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "scripts": [
+    {
+      "slug": "jide",
+      "path": "scripts/记得",
+      "tags": [
+        "productivity",
+        "ai"
+      ]
+    }
+  ]
+}
