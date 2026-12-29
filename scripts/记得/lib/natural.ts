@@ -128,12 +128,41 @@ function dateWordsStart(s: string) {
 const requestPrefix = /^(?:请|麻烦|帮我|给我|把|将|我想|我要)+/
 const beginCreate = /^(?:请|麻烦|帮我|给我)*(?:(?:新建|记下|记录|添加一个|新增|提醒我)|(?:前天|昨天|今天|明天|后天|(?:下|本|这)?(?:周|星期)[一二三四五六日天])[^，,。；;]{0,16}?提醒我)/
 const alertChange = /(?:改|更正|调|设|提前|通知|提醒|闹钟)/
+const scheduleToken = /(?:前天|昨天|今天|明天|后天|今早|今晚|明早|明晚|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|\d{4}[-/]\d{1,2}[-/]\d{1,2}|凌晨|早上|上午|中午|下午|傍晚|晚上|\d{1,2}[:：]\d{2}|[\d零一二两三四五六七八九十]{1,3}[点时])/
+const editTarget = /(?:改到|改成|改为|调整到|调整为|调整成|调到|挪到|更正为|移到)(?:.{0,12}?(?:前天|昨天|今天|明天|后天|今早|今晚|明早|明晚|下周|本周|下个月|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|\d{4}[-/]\d{1,2}[-/]\d{1,2}|凌晨|早上|上午|中午|下午|傍晚|晚上|\d{1,2}[:：]\d{2}|[\d零一二两三四五六七八九十]{1,3}[点时]|线上|线下|远程|腾讯会议|飞书|钉钉|[A-Za-z]座|楼|室|厅|馆|站|院|店|中心|广场|大厦|路|街|区|号))|(?:推迟|延后|延期|延迟|往[前后]移)(?:半(?:个?小时|天)?|[\d零一二两三四五六七八九十]+(?:个?小时|分钟|分|天|周|星期|礼拜)|到)|提前(?:半(?:个?小时)?|[\d零一二两三四五六七八九十]+(?:个?小时|分钟|分|天))(?!.{0,4}(?:提醒|通知))/
+const recordFieldWords = /(?:时间|日期|时刻|地点|日程|日历|提醒|记录|事项)/
+const alertClause = /[，,；;。]?(?:(?:不要|不用|别|无需)?提前(?:[\d零一二两三四五六七八九十百半]+(?:个?小时|分钟|分|天))?(?:再|来|给我)?(?:提醒|通知)(?:我)?)/g
+
+function hasRecordReference(s: string) {
+  return [...s.matchAll(ordinalPattern)].length > 0 || recentWords.test(s) || listWords.test(s) || resultWords.test(s) || /(?:这|那)[条项个]/.test(s)
+}
+
+function isScheduledEntryWithAlert(s: string) {
+  if (hasRecordReference(s)) return false
+  if (/^(?:请|麻烦|帮我|给我)*(?:把|将|给|为|取消|关闭|关掉|关了|删掉|删除|移除)/.test(s)) return false
+  if (/(?:设置|设定|改成|改为|调成|调整|加上|开启|打开).{0,6}提前/.test(s)) return false
+  const stripped = s.replace(alertClause, '')
+  if (stripped === s || !stripped.replace(/[，,；;。！!]/g, '')) return false
+  return scheduleToken.test(stripped) && !editTarget.test(stripped) && !/标记完成|已完成/.test(stripped)
+}
 
 function isAlertRequest(s: string) {
+  if (isScheduledEntryWithAlert(s)) return false
   if (cancellation.test(s) && (alertWords.test(s) || /提醒(?!事项|时间)/.test(s) && !/系统提醒/.test(s))) return true
   // “改到9点” is the scheduled time; “提前半小时提醒” is a notification offset.
   return /提前(?:[\d零一二两三四五六七八九十百半]+(?:个?小时|分钟|分|天))?(?:再|来|给我)?(?:提醒|通知)|(?:提醒|通知|闹钟).{0,12}(?:提前多久|提前[\d零一二两三四五六七八九十百半]|提前量)|提前提醒/.test(s)
     && alertChange.test(s)
+}
+
+export function isAttachImageCommand(text: string): boolean {
+  const { plain: s, brokenQuote } = partsOf(text)
+  if (!s || brokenQuote || reported.test(s) || isExplicitCreation(s)) return false
+  // Talking about content inside the image ("给图片里的会议添加到日历") is image creation, not attaching to an old record.
+  if (/(?:图片|截图|照片|图)(?:里|中|上)的/.test(s)) return false
+  if (/(?:添加到|加到|加入|写入|同步到)(?:系统)?(?:日历|日程|提醒事项)/.test(s)) return false
+  const attachVerb = /(?:补|添|附|加|贴)(?:一?张|个|份)?(?:附件|原?图|照片|截图)|(?:把|将)?(?:这|此)?(?:张|份)?(?:附件|原?图|照片|截图)(?:补|添|附|加|贴)(?:到|给|进)/.test(s)
+  if (!attachVerb) return false
+  return hasRecordReference(s) || /^(?:请|麻烦|帮我|给我)*(?:给|为|把|将)/.test(s)
 }
 
 function targetMention(s: string): Command["target"] {
@@ -149,9 +178,18 @@ function isRemoveRequest(s: string) {
 function isDirectDelete(s: string) {
   if (/^(?:取消|关闭)(?:通知|提醒|日历|日程|同步|闹钟)/.test(s.replace(requestPrefix, ""))) return false
   const bare = s.replace(requestPrefix, "").replace(/[。！!]+$/, "")
-  return /^(?:删除|删掉|删了|删去|取消|移除|去掉).+/.test(bare)
+  const explicitRemove = /^(?:删除|删掉|删了|删去|移除|去掉).+/.test(bare)
     || /^(?:(?:把|将)|(?:刚才|刚刚|上一条|上一个|第|这条|那条))/.test(s.replace(/^(?:请|麻烦|帮我|给我|我想|我要)+/, ""))
-       && /^(?:[^，,；;。]+?)(?:删除|删掉|删了|删去|取消|移除|去掉)(?:掉|了|吧)?$/.test(bare)
+       && /^(?:[^，,；;。]+?)(?:删除|删掉|删了|删去|移除|去掉)(?:掉|了|吧)?$/.test(bare)
+  if (explicitRemove) return true
+  // Natural tasks like "取消自动续费" or "取消酒店预订" default to new items unless referencing a stored/scheduled record.
+  const scheduledCancel = scheduleToken.test(s) && /(?:会议|周会|例会|评审会|验收会|开会|日程|安排|聚餐|聚会|活动|复查|体检|预约|出差)/.test(s)
+  if (hasRecordReference(s) || /(?:记录|事项|日程|待办)/.test(s) || scheduledCancel) {
+    return /^取消[^，,；;。]+$/.test(bare)
+      || /^(?:(?:把|将)|(?:刚才|刚刚|上一条|上一个|第|这条|那条))/.test(s.replace(/^(?:请|麻烦|帮我|给我|我想|我要)+/, ""))
+         && /^(?:[^，,；;。]+?)取消(?:掉|了|吧)?$/.test(bare)
+  }
+  return false
 }
 
 function sourceSubject(op: Command["op"], plain: string) {
@@ -438,17 +476,17 @@ export function changed(c: Command, i: Item): Partial<Item> {
 }
 
 const newEntry = /^(?:请|麻烦|帮我|给我)*(?:再|另外|另|又)?(?:记一条|记一个|记下|记录|新建|新增|加一条|加一个|添加一条|添加一个|建一条)/
-const scheduleStart = /^(?:请|麻烦|帮我|给我)*(?:前天|昨天|今天|明天|后天|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|(?:\d{1,2}月)?\d{1,2}[日号]|凌晨|早上|上午|中午|下午|傍晚|晚上|\d{1,2}[:：]\d{2}|[\d零一二两三四五六七八九十]{1,3}[点时])/
+const scheduleStart = /^(?:请|麻烦|帮我|给我)*(?:前天|昨天|今天|明天|后天|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|(?:\d{4}年)?(?:\d{1,2}月)?\d{1,2}[日号]|\d{4}[-/]\d{1,2}[-/]\d{1,2}|凌晨|早上|上午|中午|下午|傍晚|晚上|\d{1,2}[:：]\d{2}|[\d零一二两三四五六七八九十]{1,3}[点时])/
 const noticeSuffix = /[，,；;。]?提前(?:[\d零一二两三四五六七八九十百半]+(?:个?小时|分钟|分|天))?(?:再|来|给我)?(?:提醒|通知)(?:我)?[。！!]*$/
 
 export function isExplicitCreation(s: string) {
   if (newEntry.test(s)) return true
-  const hasReference = [...s.matchAll(ordinalPattern)].length > 0 || recentWords.test(s) || listWords.test(s) || resultWords.test(s)
-  if (hasReference || /(?:这|那)[条项个]/.test(s)) return false
+  if (hasRecordReference(s)) return false
   if (beginCreate.test(s)) return true
+  if (isScheduledEntryWithAlert(s)) return true
   const event = s.replace(noticeSuffix, '')
   return event !== s && scheduleStart.test(event) && !!event.replace(scheduleStart, '')
-    && !editWords.test(event) && !cancellation.test(event) && !/标记完成|已完成/.test(event)
+    && !editTarget.test(event) && !cancellation.test(event) && !/标记完成|已完成/.test(event)
 }
 
 // The same routing gate controls both sharing the counts and blocking accidental creation.
@@ -456,12 +494,16 @@ export function mayManageRecords(text: string): boolean {
   const { plain: s, brokenQuote } = partsOf(text)
   if (!s || reported.test(s) || isExplicitCreation(s)) return false
   const bare = s.replace(requestPrefix, "")
-  const hasReference = hasOrdinal(text) || recentWords.test(s) || listWords.test(s) || resultWords.test(s) || /(?:这|那)[条项个]/.test(s)
+  const hasReference = hasRecordReference(s)
+  const startsBa = /^(?:把|将)/.test(s.replace(/^(?:请|麻烦|帮我|给我)+/, ""))
+  const startsDirect = /^(?:改|调|更正|修改|推迟|提前|延期|延后|延迟|挪)/.test(bare) || startsBa
+  const baRedirect = startsBa && /^(?:[^，,；;。]{1,24}?)(?:改到|改成|改为|调到|调整到|调整为|挪到)[^，,；;。]{1,24}$/.test(bare)
+  // Default to creating new items: phrases like "修改合同" or "调整方案" without a schedule/field target or record reference are tasks, not edits.
   const edit = editWords.test(bare) && (
-    /^(?:改|调|更正|修改|推迟|提前|延期|延后|延迟|挪)/.test(bare) ||
-    /^(?:把|将)/.test(s.replace(/^(?:请|麻烦|帮我|给我)+/, "")) ||
-    /(?:改成|改为|改到|调整到|调整为|调整成|调到|挪到|更正为|推迟|延后|延期|延迟|提前(?:半(?:个?小时)?|[\d一二两三四五六七八九十]+(?:个?小时|分钟|分|天)))/.test(bare) ||
-    hasReference
+    hasReference ||
+    editTarget.test(bare) ||
+    baRedirect ||
+    (startsDirect && recordFieldWords.test(bare))
   )
   return isDirectDelete(s) || isRemoveRequest(s) || isAlertRequest(s) || edit
     || (/取消|关闭|添加|加到|加入|加上|同步到|写入|补上|完成/.test(s) && (hasReference || !!targetMention(s) && (countOf(s) != null || multiWords.test(s) || /把|将|给|为/.test(s))))
@@ -471,18 +513,36 @@ export function mayManageRecords(text: string): boolean {
     || (brokenQuote || interrogative.test(s)) && deleteWords.test(s)
 }
 
-export function protectedItems(items: ParsedItem[], text: string) {
+const SYNC_NO_CAL_RE = /(?:不要|不用|别|不必|无需|不需要|不|取消)(?:添加|加|加入|写入|写|同步|建|创建|安排|记)?(?:到|进|入)?(?:系统)?(?:日历事件|日历|日程)/g
+const SYNC_NO_REM_RE = /(?:不要|不用|别|不必|无需|不需要|不|取消)(?:添加|加|加入|写入|写|同步|建|创建|安排|记)?(?:到|进|入)?(?:系统)?(?:提醒事项|系统提醒)/g
+const SYNC_LOCAL_ONLY_RE = /只(?:记|记录|存|保存|留|保留)(?:一下)?(?:在|到)?(?:本地|记得)|仅(?:记|记录|存|保存|留|保留)?(?:在|到)?(?:本地|记得)|(?:不要|不用|别|无需|不必|不需要|不)同步(?!(?:到|进|入)(?:系统)?(?:日历|日程|提醒事项))|(?:不要|不用|别|无需|不必|不需要)写入系统/
+const SYNC_ADVANCE_NEG_RE = /(?:不要|不用|别|无需|不必|不需要|关闭|取消)(?:提前(?:[\d零一二两三四五六七八九十百半]+(?:个?小时|分钟|分|天))?(?:再|来|给我)?)?(?:提醒|通知)(?:我)?|不通知/
+const SYNC_ADVANCE_CLAUSE_RE = /(?:不要|不用|别|无需|不必|不需要|关闭|取消)?提前[\d零一二两三四五六七八九十百半]+(?:个?小时|分钟|分|天)(?:再|来|给我)?(?:提醒|通知)(?:我)?/g
+
+/** Shared negation & sync-preference parser used by both AI protection and No-AI local parsing. */
+export function syncPreferencesOf(text: string) {
+  const s = partsOf(text).plain
+  const localOnly = SYNC_LOCAL_ONLY_RE.test(s)
+  const noCal = new RegExp(SYNC_NO_CAL_RE.source).test(s)
+  const noRem = new RegExp(SYNC_NO_REM_RE.source).test(s)
+  const noAlert = SYNC_ADVANCE_NEG_RE.test(s)
+  const positiveText = s
+    .replace(SYNC_NO_CAL_RE, " ")
+    .replace(SYNC_NO_REM_RE, " ")
+    .replace(SYNC_ADVANCE_CLAUSE_RE, " ")
+    .replace(new RegExp(SYNC_ADVANCE_NEG_RE.source, "g"), " ")
+  return { localOnly, noCal, noRem, noAlert, positiveText }
+}
+
+export function protectedItems(items: ParsedItem[], text: string, options?: { allowCreateOnly?: boolean }) {
   const { plain: s, quotes } = partsOf(text)
-  const local = /只(?:记|存|保存|留)(?:一下)?(?:在|到)?(?:本地|记得)|仅(?:记得|本地|保存)|不(?:要|用)?同步|别同步|不要写入系统/.test(s)
-  const noCal = /(?:不要|不用|别|不必|无需|不|取消)(?:添加|加|写入|同步到|建)?(?:系统)?(?:日历|日程)/.test(s)
-  const noRem = /(?:不要|不用|别|不必|无需|不|取消)(?:添加|加|写入|同步到|建)?(?:系统)?(?:提醒事项|系统提醒)/.test(s)
-  const noAlert = cancellation.test(s) && alertWords.test(s)
-  if (mayManageRecords(text)) return bad()
+  const { localOnly, noCal, noRem, noAlert } = syncPreferencesOf(text)
+  if (!options?.allowCreateOnly && mayManageRecords(text)) return bad()
   // A standalone quoted management command is content, not an instruction to create or mutate.
   if (/^◊[。！!]*$/.test(s) && quotes.some(q => deleteWords.test(q) || editWords.test(q))) return []
   return items.map(i => {
     let dest = i.syncDestination ?? "none"
-    if (local) dest = "none"
+    if (localOnly) dest = "none"
     if (noCal) dest = dest === "both" ? "reminder" : dest === "calendar" ? "none" : dest
     if (noRem) dest = dest === "both" ? "calendar" : dest === "reminder" ? "none" : dest
     return {

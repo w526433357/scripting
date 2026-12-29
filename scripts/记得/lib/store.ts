@@ -183,6 +183,7 @@ export function normalizeItem(p: ParsedItem, raw?: string): Item {
     createdAt: Date.now(),
     ...(Array.isArray((p as any).advanceMinutes)?{advanceMinutes:(p as any).advanceMinutes}:{}),
     syncDestination: p.syncDestination ?? undefined,
+    ...(raw && raw.trim() ? { raw: raw.trim() } : {}),
   }
 }
 

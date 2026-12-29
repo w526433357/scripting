@@ -29,10 +29,11 @@ import { UserError, userMessage, userMessages } from "./lib/ui-message"
 import { buckets, contextItems, inLens, reviewLens, shouldScan, type Lens } from "./lib/home-context"
 import { batchRequest, batchItems, batchBlock } from "./lib/batch-target"
 import { correction } from "./lib/date-correction"
-import { buildCommandContext, changed, resolveCommandTargets, type Command } from "./lib/natural"
+import { buildCommandContext, changed, mayManageRecords, resolveCommandTargets, type Command } from "./lib/natural"
 import { sharedDateOf } from "./lib/sync-date"
 import { updateItemContent, synchronizeItem } from "./lib/sync-service"
-import { analyze } from "./lib/ai"
+import { analyze, hasConfiguredAI } from "./lib/ai"
+import { parseLocalText } from "./lib/local-parse"
 import { prepareRecordedItems, recordPreparedItems } from "./lib/recording-service"
 import {
   groupItems,
@@ -479,10 +480,17 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
 
       const ctx = buildCommandContext(visibleItems, shown.map(i => i.id), lastAdded)
       let command: Command | undefined
-      const parsed = await analyze(
-        { text, imageBase64: b64, context: ctx.text, command: c => { command = c } },
-        settings,
-      )
+      let parsed
+      if (!hasConfiguredAI(settings)) {
+        if (image) throw new UserError("识别图片需要先在设置中配置 AI 服务")
+        if (mayManageRecords(text)) throw new UserError("请直接在列表中左滑或打开详情操作这条记录")
+        parsed = parseLocalText(text, settings)
+      } else {
+        parsed = await analyze(
+          { text, imageBase64: b64, context: ctx.text, command: c => { command = c } },
+          settings,
+        )
+      }
       if (command) {
         await applyCommand(command, text, image)
         return
@@ -552,6 +560,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     beginOperation()
     setError("")
     try {
+      if (!hasConfiguredAI(settings)) throw new UserError("识别 PDF 需要先在设置中配置 AI 服务")
       await priority.drain()
       const pdf = await readPdfText(path)
       if (!pdf.ok) {
@@ -726,7 +735,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     beginOperation()
     try {
       await priority.drain()
-      await Navigation.present({ element: <NavigationStack><TrashPage onChange={refresh} /></NavigationStack>, modalPresentationStyle: "pageSheet" })
+      await Navigation.present({ element: <NavigationStack preferredColorScheme="light" environments={{ colorScheme: "light" }}><TrashPage onChange={refresh} /></NavigationStack>, modalPresentationStyle: "pageSheet" })
     } catch (e) { setError(userMessage(e)) }
     finally { refresh(); operationGate.pendingSync = true; releaseOperation() }
   }

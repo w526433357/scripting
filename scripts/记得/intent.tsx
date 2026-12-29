@@ -1,5 +1,7 @@
 import { Intent, Script } from "scripting"
-import { analyze } from "./lib/ai"
+import { analyze, hasConfiguredAI } from "./lib/ai"
+import { parseLocalText } from "./lib/local-parse"
+import { mayManageRecords } from "./lib/natural"
 import { loadDB } from "./lib/store"
 import { prepareRecordedItemsWithImageData, recordPreparedItems } from "./lib/recording-service"
 import { UserError, userMessage } from "./lib/ui-message"
@@ -43,8 +45,21 @@ async function run() {
       return
     }
 
-    // 文字和图片统一交给模型识别。
-    const parsed = await analyze({ text, imageBase64: b64 }, db.settings)
+    // 未配置 AI 时支持纯文字本地记录；配置 AI 后统一走智能识别。
+    let parsed
+    if (!hasConfiguredAI(db.settings)) {
+      if (b64) {
+        Script.exit(Intent.text("识别图片需要先在设置中配置 AI 服务"))
+        return
+      }
+      if (mayManageRecords(text)) {
+        Script.exit(Intent.text("请打开「记得」，在列表或详情中操作这条记录。"))
+        return
+      }
+      parsed = parseLocalText(text, db.settings)
+    } else {
+      parsed = await analyze({ text, imageBase64: b64 }, db.settings)
+    }
     if (parsed.length === 0) {
       Script.exit(Intent.text("没识别出可记录的内容"))
       return

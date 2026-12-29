@@ -48,6 +48,25 @@ export function widgetItems(items: readonly WidgetItem[], now = Date.now()): Wid
   })
 }
 
+/** 大号小组件先截取优先级最高的前 6 条，再拆分为今日/逾期与即将到来，确保逾期与今日事项不被未来事项挤掉。 */
+export function largeWidgetGroups(pending: readonly WidgetItem[], now = new Date()): { today: WidgetItem[]; upcoming: WidgetItem[] } {
+  const top = pending.slice(0, 6)
+  const nowMs = now.getTime()
+  const isTodayOrOverdue = (item: WidgetItem) => {
+    if (item.dueAt == null) return false
+    if (isWidgetOverdue(item, nowMs)) return true
+    const d = new Date(item.dueAt)
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  }
+  const today: WidgetItem[] = []
+  const upcoming: WidgetItem[] = []
+  for (const item of top) {
+    if (isTodayOrOverdue(item)) today.push(item)
+    else upcoming.push(item)
+  }
+  return { today, upcoming }
+}
+
 /** 全天/仅日期事项不误显示为 00:00；普通带时间事项沿用现有格式。 */
 export function widgetDateLabel(item: WidgetItem, now = Date.now()): string | undefined {
   if (!(item.allDay || item.dateOnly) || item.dueAt == null) return undefined

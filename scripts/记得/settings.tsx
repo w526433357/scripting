@@ -193,7 +193,7 @@ function SettingsEditor({ initialDraft, storage, dismiss, onSaved }: SettingsPag
         <VStack alignment="leading" spacing={21} padding={{ horizontal: 16, top: 12, bottom: 36 }} disabled={closing}>
           {error ? <Text foregroundStyle="systemRed" font="footnote">{error}</Text> : null}
           <Card title="智能录入">
-            <Fold icon="sparkles" title="AI 服务" subtitle={provider.name}>
+            <Fold icon="sparkles" title="AI 服务" subtitle={config.apiKey.trim() ? provider.name : '未配置'}>
               <Menu label={<HStack spacing={6}><Text foregroundStyle="systemBlue">{provider.name}</Text><Image systemName="chevron.up.chevron.down" font={12} foregroundStyle="systemBlue" /></HStack>}>
                 {providerIds.map(id => <Button key={id} title={providers[id].name} action={() => {
                   setError(''); setDraft(current => ({ ...current, aiProvider: id }))
@@ -205,6 +205,7 @@ function SettingsEditor({ initialDraft, storage, dismiss, onSaved }: SettingsPag
                 onChanged={model => editProvider(draft.aiProvider, { model })} autocorrectionDisabled textInputAutocapitalization="never" />
               <SecureField key={`${draft.aiProvider}-key-${chatEndpoint(config.api)}`} title="API 密钥" prompt="输入 API 密钥" value={config.apiKey}
                 onChanged={apiKey => editProvider(draft.aiProvider, { apiKey })} autocorrectionDisabled textInputAutocapitalization="never" />
+              <Text font="caption" foregroundStyle="#656570">未配置时可直接输入文字记录；配置后支持智能识别、多条拆分及图片与 PDF 解析。</Text>
             </Fold>
             <Divider />
             <Toggle title="自动分配日历与提醒" value={draft.smartRouting} onChanged={v => setDraft(d => ({ ...d, smartRouting: v }))} />

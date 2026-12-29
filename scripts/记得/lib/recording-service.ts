@@ -26,7 +26,10 @@ export function prepareRecordedItems(parsed: ParsedItem[], raw: string, image?: 
 }
 
 export function prepareRecordedItemsWithImageData(parsed: ParsedItem[], raw: string, data?: Data): Item[] {
-  const items = parsed.map(p => normalizeItem(p, raw))
+  // Multi-item splits share one batch prompt; only keep item-level raw on single-item entries
+  // so batch wording never cross-contaminates per-item calendar routing or single-item reparsing.
+  const itemRaw = parsed.length === 1 ? raw : undefined
+  const items = parsed.map(p => normalizeItem(p, itemRaw))
   if (data) attachSharedFile(items, '截图.jpg', data)
   return items
 }

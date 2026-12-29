@@ -4,10 +4,9 @@ import { recordUsage } from "./usage"
 import { parseAIResult } from "./ai-result"
 import { KIND_DEFINITIONS, KIND_PROMPT } from "./kinds"
 
-import { instruction, commandOf, mayManageRecords, protectedItems, safeCommandContext, type Command } from './natural'
+import { instruction, commandOf, isAttachImageCommand, mayManageRecords, protectedItems, safeCommandContext, type Command } from './natural'
 import { UserError } from './ui-message'
 import { chatConfig, chatOptions } from './providers'
-
 
 const CACHE_TTL = 10 * 60000
 const CACHE = new Map<string, { at: number; items: ParsedItem[] }>()
@@ -38,11 +37,17 @@ export function resolveApiKey(settings: Settings): string {
   return chatConfig(settings, () => '').apiKey
 }
 
+export function hasConfiguredAI(settings: Settings): boolean {
+  return !!resolveApiKey(settings)
+}
+
 type AnalysisInput = { text?: string; imageBase64?: string; command?: (c: Command) => void; sourceText?: string; context?: string }
 
 export function analysisCommandPrompt(input: AnalysisInput) {
-  // Document text (sourceText) and pure images cannot authorize commands.
-  const managing = !!input.command && input.sourceText == null && mayManageRecords(input.text ?? "")
+  // Document text (sourceText) cannot authorize commands; images only allow explicit attach-image commands.
+  const managing = !!input.command && input.sourceText == null && (
+    input.imageBase64 ? isAttachImageCommand(input.text ?? "") : mayManageRecords(input.text ?? "")
+  )
   const counts = managing && !input.imageBase64 ? safeCommandContext(input.context) : ""
   return {
     managing,
@@ -50,7 +55,11 @@ export function analysisCommandPrompt(input: AnalysisInput) {
   }
 }
 
-export async function analyze(input: AnalysisInput, settings: Settings): Promise<ParsedItem[]> {
+export async function analyze(
+  input: AnalysisInput,
+  settings: Settings,
+  fetchFn: typeof fetch = fetch,
+): Promise<ParsedItem[]> {
   const text = (input.text ?? "").trim()
   if (!text && !input.imageBase64) throw new UserError("请输入要记录的内容，或添加一张图片")
   const { managing, suffix } = analysisCommandPrompt(input)
@@ -93,7 +102,7 @@ export async function analyze(input: AnalysisInput, settings: Settings): Promise
 
   let resp: any
   try {
-    resp = await fetch(config.endpoint, {
+    resp = await fetchFn(config.endpoint, {
       method: "POST",
       timeout: 45,
       handleRedirect: async () => null,
@@ -146,7 +155,9 @@ export async function analyze(input: AnalysisInput, settings: Settings): Promise
   } catch {
     throw new UserError('这次没能识别，请换个说法再试')
   }
-  const result = protectedItems(parsed, input.sourceText ?? text)
+  const result = protectedItems(parsed, input.sourceText ?? text, {
+    allowCreateOnly: !managing && (!!input.imageBase64 || input.sourceText != null),
+  })
   if(settings.smartRouting===false){
     const user=input.sourceText??text,calendar=/(?:加|添加|安排|写入|创建|建).{0,5}(?:日历|日程)/.test(user),reminder=/提醒我|提醒事项|添加.{0,6}提醒/.test(user)
     for(const item of result){const a=calendar&&['calendar','both'].includes(item.syncDestination),b=reminder&&['reminder','both'].includes(item.syncDestination);item.syncDestination=a&&b?'both':a?'calendar':b?'reminder':'none'}
